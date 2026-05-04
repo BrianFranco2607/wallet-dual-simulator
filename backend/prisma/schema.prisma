@@ -1,0 +1,233 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  // La url ahora está en prisma.config.ts
+}
+
+enum UserRole {
+  CLIENT
+  FREELANCER
+  ADMIN
+}
+
+enum ContractStatus {
+  DRAFT
+  PENDING
+  ACTIVE
+  COMPLETED
+  DISPUTED
+  CANCELLED
+}
+
+enum Country {
+  COLOMBIA
+  MEXICO
+  ARGENTINA
+  BRASIL
+  CHILE
+  PERU
+  OTRO
+}
+
+model User {
+  id       Int      @id @default(autoincrement())
+  email    String   @unique
+  password String
+  name     String?
+  role     UserRole @default(FREELANCER)
+  country  Country?
+
+  // 2FA
+  twoFactorSecret  String?
+  twoFactorEnabled Boolean @default(false)
+
+  // Refresh Token
+  refreshToken String?
+
+  // KYC
+  documentType   String? // "CC", "DNI", "CURP", "RFC", etc.
+  documentNumber String?   @unique
+  verified       Boolean   @default(false)
+  kycStatus      String    @default("pending") // "pending", "verified", "rejected"
+  kycVerifiedAt  DateTime?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  // Relaciones
+  wallets               Wallet[]
+  contractsAsClient     Contract[]   @relation("ClientContracts")
+  contractsAsFreelancer Contract[]   @relation("FreelancerContracts")
+  sentInvitations       Invitation[] @relation("InvitationsSent")
+  receivedInvitations   Invitation[] @relation("InvitationsReceived")
+
+  bankAccounts   BankAccount[]
+  digitalWallets DigitalWallet[]
+  cryptoWallets  CryptoWallet[]
+}
+
+model Wallet {
+  id        Int      @id @default(autoincrement())
+  name      String
+  type      String // "FIAT" o "CRYPTO"
+  currency  String // "USD", "EUR", "BTC", "ETH", "USDC"
+  balance   Float    @default(0)
+  address   String?
+  isActive  Boolean  @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  userId Int
+  user   User @relation(fields: [userId], references: [id])
+
+  transactions      Transaction[]
+  incomingTransfers Transaction[] @relation("TransferTo")
+}
+
+model Transaction {
+  id          Int      @id @default(autoincrement())
+  type        String // "DEPOSIT", "WITHDRAWAL", "TRANSFER", "BUY", "SELL", "CONTRACT_PAYMENT"
+  amount      Float
+  currency    String
+  status      String   @default("PENDING")
+  reference   String?
+  description String?
+  createdAt   DateTime @default(now())
+
+  walletId Int
+  wallet   Wallet @relation(fields: [walletId], references: [id])
+
+  toWalletId Int?
+  toWallet   Wallet? @relation("TransferTo", fields: [toWalletId], references: [id])
+
+  // Relación con contratos (CORREGIDO)
+  contractId Int?
+  contract   Contract? @relation(fields: [contractId], references: [id])
+}
+
+model CryptoPrice {
+  id        Int      @id @default(autoincrement())
+  symbol    String   @unique
+  price     Float
+  updatedAt DateTime @updatedAt
+}
+
+// NUEVOS MODELOS PARA LA PLATAFORMA FREELANCE
+
+model Contract {
+  id          Int            @id @default(autoincrement())
+  title       String
+  description String?
+  budget      Float
+  currency    String // "USD", "EUR", "USDC"
+  status      ContractStatus @default(DRAFT)
+
+  clientId Int
+  client   User @relation("ClientContracts", fields: [clientId], references: [id])
+
+  freelancerId Int?
+  freelancer   User? @relation("FreelancerContracts", fields: [freelancerId], references: [id])
+
+  // Escrow
+  escrowId     String? // ID de la transacción en escrow
+  escrowAmount Float? // Monto retenido
+  escrowStatus String? // "HELD", "RELEASED", "REFUNDED"
+
+  // Fechas
+  createdAt   DateTime  @default(now())
+  acceptedAt  DateTime?
+  completedAt DateTime?
+
+  // Relaciones
+  milestones  Milestone[]
+  payments    Transaction[]
+  invitations Invitation[]
+}
+
+model Milestone {
+  id          Int      @id @default(autoincrement())
+  title       String
+  description String?
+  amount      Float
+  dueDate     DateTime
+  status      String   @default("PENDING") // "PENDING", "COMPLETED", "APPROVED"
+
+  contractId Int
+  contract   Contract @relation(fields: [contractId], references: [id])
+
+  completedAt DateTime?
+  approvedAt  DateTime?
+}
+
+model Invitation {
+  id    Int    @id @default(autoincrement())
+  email String
+  role  String // "FREELANCER" o "CLIENT"
+
+  // Opcional: si es para un proyecto específico
+  projectName        String?
+  projectDescription String?
+  budget             Float?
+  currency           String?
+
+  status    String   @default("PENDING") // "PENDING", "ACCEPTED", "EXPIRED"
+  token     String   @unique
+  expiresAt DateTime
+  createdAt DateTime @default(now())
+
+  inviterId Int
+  inviter   User @relation("InvitationsSent", fields: [inviterId], references: [id])
+
+  inviteeId Int?
+  invitee   User? @relation("InvitationsReceived", fields: [inviteeId], references: [id])
+
+  // Si la invitación es para un contrato específico
+  contractId Int?
+  contract   Contract? @relation(fields: [contractId], references: [id])
+}
+
+model BankAccount {
+  id            Int     @id @default(autoincrement())
+  country       Country
+  bankName      String
+  accountType   String // "ahorros", "corriente", "cuenta rut"
+  accountNumber String
+  accountHolder String
+  isDefault     Boolean @default(false)
+
+  userId Int
+  user   User @relation(fields: [userId], references: [id])
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+model DigitalWallet {
+  id         Int     @id @default(autoincrement())
+  walletType String // "Nequi", "Daviplata", "Mercado Pago", "PIX"
+  identifier String // Número de teléfono, email, etc.
+  isDefault  Boolean @default(false)
+
+  userId Int
+  user   User @relation(fields: [userId], references: [id])
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+model CryptoWallet {
+  id        Int     @id @default(autoincrement())
+  currency  String // "USDC", "USDT"
+  network   String // "Polygon", "Ethereum", "Celo", "Solana"
+  address   String
+  isDefault Boolean @default(false)
+
+  userId Int
+  user   User @relation(fields: [userId], references: [id])
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
